@@ -28,6 +28,7 @@ CAUtilities::Args CAUtilities::ParseArguments(int argc, char* argv[], const po::
         ("threads,t",    po::value<int>()->default_value(static_cast<int>(CAConfiguration::kMaxThreads)), "Number of worker threads")
         ("caldir",       po::value<std::string>(), "Energy calibration directory (overrides config file)")
         ("gsfile,g",     po::value<std::string>(), "Gain match (.cags) file (overrides config file)")
+        ("xtfile,x",     po::value<std::string>(), "Crosstalk matrix (.caxt) file (overrides config file)")
         ("max-events,n", po::value<long long>()->default_value(0), "Only sort the first N entries (0 = all)");
     // clang-format on
     if (userOptions) desc.add(*userOptions);
@@ -68,6 +69,7 @@ CAUtilities::Args CAUtilities::ParseArguments(int argc, char* argv[], const po::
     args.maxEvents      = args.vm["max-events"].as<long long>();
     args.calibrationDir = args.vm.count("caldir") ? args.vm["caldir"].as<std::string>() : "";
     args.gainMatchFile  = args.vm.count("gsfile") ? args.vm["gsfile"].as<std::string>() : "";
+    args.xtalkFile      = args.vm.count("xtfile") ? args.vm["xtfile"].as<std::string>() : "";
     return args;
 }
 
@@ -79,6 +81,7 @@ void CAUtilities::PrintConfiguration(const Args& args)
     std::cout << "Output file:     " << args.outputFile << std::endl;
     if (!args.calibrationDir.empty()) std::cout << "Calibration dir: " << args.calibrationDir << std::endl;
     if (!args.gainMatchFile.empty()) std::cout << "Gain match file: " << args.gainMatchFile << std::endl;
+    if (!args.xtalkFile.empty()) std::cout << "Crosstalk file:  " << args.xtalkFile << std::endl;
     if (args.maxEvents > 0) std::cout << "Max events:      " << args.maxEvents << std::endl;
     std::cout << "Max threads:     " << args.threadCount << std::endl;
     std::cout << "--------------------------------------------------------" << std::endl;

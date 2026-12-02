@@ -88,8 +88,7 @@ std::function<double(double)> CACalibration::MakeCalibration(const std::string& 
 
     if (spline.GetNp() == 0) return [slope, offset](double x) { return slope * x + offset; };
 
-    // NOTE: CASort compared the *raw* input to kMaxCalibrationEnergy, which switches the spline off above
-    // ~1.2 MeV for typical gains. Here the comparison is done on the linearly calibrated energy (keV).
+    // Return a function that applies the linear calibration and adds the spline correction below kMaxCalibrationEnergy.
     return [slope, offset, spline](double x) {
         const double linearE = slope * x + offset;
         return linearE < kMaxCalibrationEnergy ? linearE + spline.Eval(linearE) : linearE;

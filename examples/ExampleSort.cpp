@@ -11,6 +11,7 @@
 // Run:    bin/ExampleSort -c examples/70Ge.toml -o out.root data/trees/70Ge_run001.tree.root -n 1000000
 
 // Standard C++ includes
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -35,6 +36,7 @@ constexpr int    kEnergyBins   = static_cast<int>(kMaxEnergy / kEnergyPerBin);
 std::vector<TCAHistogramHandle<TH2D>> hRawEnergy; // [module] raw energy filter vs channel
 TCAHistogramHandle<TH2D>              hChannelEnergy;
 TCAHistogramHandle<TH2D>              hAddBackEnergy;
+TCAHistogramHandle<TH2D>              hAddBackEnergyNoXT; // add-back before crosstalk correction (for comparison)
 TCAHistogramHandle<TH1D>              hAddBackMult;
 TCAHistogramHandle<TH2D>              hGeGe;
 
@@ -64,8 +66,19 @@ void FillRawSpectra(TCAEvent* event)
 void FillChannelEnergies(TCAEvent* event)
 {
     for (size_t d = 0; d < event->GetExperiment()->GetNDetectors(); d++)
-        for (const auto& hit : event->GetChannelHits(d))
-            event->Fill(hChannelEnergy, hit.fEnergy, hit.fChannel->GetChannelID());
+        for (const auto& hit : event->GetChannelHits(d)) event->Fill(hChannelEnergy, hit.fEnergy, hit.fChannel->GetChannelID());
+}
+
+// [kBuild, after BuildChannelHits] Add-back of every clover from the channel hits *before* the crosstalk
+// correction modifies them in the kCorrect stage. Filled only to compare with the corrected "abE".
+void FillUncorrectedAddBack(TCAEvent* event)
+{
+    for (const auto* detector : event->GetExperiment()->GetDetectorsOfType("clover"))
+    {
+        TCADetectorHit hit;
+        if (CAAddBack::GetAddBackHit(event->GetChannelHits(detector), detector->GetAddBackThreshold(), detector->GetAddBackWindow(), hit))
+            event->Fill(hAddBackEnergyNoXT, hit.fEnergy, detector->GetDetectorID());
+    }
 }
 
 // [kCompute] Collect the clover detector hits so later tasks do not need to search for them again.
@@ -89,35 +102,26 @@ void FillAddBack(TCAEvent* event)
     }
 }
 
-// [kFill] Clover-clover energy coincidence matrix (symmetrized). Only runs for events with >= 2 clover hits.
-void FillGeGeCoincidences(TCAEvent* event)
-{
-    const auto& hits   = event->GetDetectorHits();
-    const auto& clover = event->GetVariable(vCloverHits);
-    for (size_t i = 0; i < clover.size(); i++)
-        for (size_t j = i + 1; j < clover.size(); j++)
-        {
-            const auto& a = hits[static_cast<size_t>(clover[i])];
-            const auto& b = hits[static_cast<size_t>(clover[j])];
-            event->Fill(hGeGe, a.fEnergy, b.fEnergy);
-            event->Fill(hGeGe, b.fEnergy, a.fEnergy);
-        }
-}
-
 /* #endregion */
 
 int main(int argc, char* argv[])
 {
-    // --- Command line (with one program-specific option) ---
+    // --- Command line (with program-specific options) ---
     po::options_description userOptions("ExampleSort options");
-    userOptions.add_options()("no-raw", po::bool_switch()->default_value(false), "Do not fill raw spectra");
+    userOptions.add_options()("no-raw", po::bool_switch()->default_value(false), "Do not fill raw spectra")("no-xtalk", po::bool_switch()->default_value(false),
+                                                                                                            "Do not apply the crosstalk correction");
     auto args = CAUtilities::ParseArguments(argc, argv, &userOptions);
     CAUtilities::PrintConfiguration(args);
 
     // --- Experiment ---
+    // LoadCalibrations reads [calibration] crosstalk_file (or -x/--xtfile) and installs one crosstalk
+    // matrix per clover as that detector's hit correction (TCADetector::SetHitCorrection).
     TCAExperiment experiment(args.configFile);
-    experiment.LoadCalibrations(args.gainMatchFile, args.calibrationDir);
+    experiment.LoadCalibrations(args.gainMatchFile, args.calibrationDir, args.xtalkFile);
     experiment.PrintInfo();
+
+    const auto& detectors    = experiment.GetDetectors();
+    const bool  hasCrosstalk = std::any_of(detectors.begin(), detectors.end(), [](const auto& detector) { return detector->HasHitCorrection(); });
 
     // --- Sorter ---
     TCASorter sorter(&experiment);
@@ -129,35 +133,33 @@ int main(int argc, char* argv[])
     for (const auto& module : experiment.GetDAQModules())
     {
         const int nCh = static_cast<int>(module->GetNChannels());
-        hRawEnergy.push_back(hm.Add<TH2D>(
-            module->GetName(), Form("%s_raw", module->GetName()),
-            Form("%s raw %s;ADC;Channel;Counts", module->GetName(), module->GetModuleType().energyFilter.c_str()),
-            kADCBins, 0, kADCBins, nCh, 0, nCh));
+        hRawEnergy.push_back(hm.Add<TH2D>(module->GetName(), Form("%s_raw", module->GetName()), Form("%s raw %s;ADC;Channel;Counts", module->GetName(), module->GetModuleType().energyFilter.c_str()),
+                                          kADCBins, 0, kADCBins, nCh, 0, nCh));
     }
     const int nChannels  = static_cast<int>(experiment.GetNChannels());
     const int nDetectors = static_cast<int>(experiment.GetNDetectors());
-    hChannelEnergy = hm.Add<TH2D>("energy", "chE", "Channel energy;Energy (keV);Channel ID;Counts", kEnergyBins, 0,
-                                  kMaxEnergy, nChannels, 0, nChannels);
-    hAddBackEnergy = hm.Add<TH2D>("energy", "abE", "Add-back energy;Energy (keV);Detector ID;Counts", kEnergyBins, 0,
-                                  kMaxEnergy, nDetectors, 0, nDetectors);
-    hAddBackMult   = hm.Add<TH1D>("energy", "abM", "Add-back multiplicity;Crystals;Counts", 5, 0, 5);
-    hGeGe          = hm.Add<TH2D>("coin", "gege", "Clover-clover coincidences;E_{1} (keV);E_{2} (keV);Counts", 1000, 0,
-                         kMaxEnergy, 1000, 0, kMaxEnergy);
+    hChannelEnergy       = hm.Add<TH2D>("energy", "chE", "Channel energy;Energy (keV);Channel ID;Counts", kEnergyBins, 0, kMaxEnergy, nChannels, 0, nChannels);
+    hAddBackEnergy       = hm.Add<TH2D>("energy", "abE", "Add-back energy;Energy (keV);Detector ID;Counts", kEnergyBins, 0, kMaxEnergy, nDetectors, 0, nDetectors);
+    hAddBackEnergyNoXT   = hm.Add<TH2D>("energy", "abE_noxt", "Add-back energy (no crosstalk corr.);Energy (keV);Detector ID;Counts", kEnergyBins, 0, kMaxEnergy, nDetectors, 0, nDetectors);
+    hAddBackMult         = hm.Add<TH1D>("energy", "abM", "Add-back multiplicity;Crystals;Counts", 5, 0, 5);
 
     // --- Variables ---
     vCloverHits = sorter.RegisterVariable("clover_hits");
 
     // --- Tasks: library tasks first, then user tasks. Stages decide the order; conditions decide when. ---
     sorter.AddTask("BuildChannelHits", CATasks::BuildChannelHits, TCATask::kBuild);
-    sorter.AddTask("ApplyDetectorCorrections", CATasks::ApplyDetectorCorrections, TCATask::kCorrect);
+    sorter.AddTask("FillUncorrectedAddBack", FillUncorrectedAddBack, TCATask::kBuild); // sees uncorrected hits
+
+    // Crosstalk correction: runs every detector's hit correction (the loaded crosstalk matrices) on its channel
+    // hits. It sits in kCorrect, so every kCompute/kFill task (add-back, channel spectra, ...) sees corrected
+    // energies. Disabled if no matrices were loaded or --no-xtalk was given.
+    sorter.AddTask("ApplyCrosstalkCorrection", CATasks::ApplyDetectorCorrections, TCATask::kCorrect).SetEnabled(hasCrosstalk && !args.vm["no-xtalk"].as<bool>());
     sorter.AddTask("CalcAddbackEnergies", CATasks::CalcAddbackEnergies, TCATask::kCompute);
     sorter.AddTask("SelectCloverHits", SelectCloverHits, TCATask::kCompute);
 
     sorter.AddTask("FillRawSpectra", FillRawSpectra, TCATask::kFill).SetEnabled(!args.vm["no-raw"].as<bool>());
     sorter.AddTask("FillChannelEnergies", FillChannelEnergies, TCATask::kFill);
     sorter.AddTask("FillAddBack", FillAddBack, TCATask::kFill);
-    sorter.AddTask("FillGeGeCoincidences", FillGeGeCoincidences, TCATask::kFill)
-        .SetCondition([](const TCAEvent* event) { return event->GetVariable(vCloverHits).size() >= 2; });
 
     // --- Go ---
     sorter.Sort(args.inputFiles, args.outputFile);

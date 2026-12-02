@@ -8,9 +8,10 @@ target    = "70Ge"
 tree_name = "clover" # optional, the first TTree in the file is used if omitted
 
 [calibration]
-gain_match_file = "data/gain_correction/70Ge_default.cags"  # "# <module>" sections of: channel offset gain
+#gain_match_file = "data/gain_correction/70Ge_default.cags"  # "# <module>" sections of: channel offset gain
 energy_dir      = "data/energy_calibration"
 energy_pattern  = "{detector}E{segment}.cal_params.txt"      # {detector} {segment} {module} {channel}
+crosstalk_file  = "data/crosstalk_correction/70Ge_xtk.caxt"  # "# <detector>" or legacy "# Detector N" sections
 
 # ---------------------------------------------------------------------------------------------------------
 # DAQ modules. `name` must match the branch prefix in the tree ("<name>.<filter>").

@@ -1,4 +1,5 @@
 // Standard C++ includes
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <stdexcept>
@@ -10,6 +11,7 @@
 
 // Project includes
 #include "CACalibration.hpp"
+#include "CACrosstalkCorrection.hpp"
 #include "TCAExperiment.hpp"
 
 namespace
@@ -143,6 +145,7 @@ void TCAExperiment::LoadConfiguration(const std::string& configFileName)
         fGainMatchFile    = (*calibration)["gain_match_file"].value_or(std::string());
         fEnergyCalDir     = (*calibration)["energy_dir"].value_or(std::string());
         fEnergyCalPattern = (*calibration)["energy_pattern"].value_or(kDefaultEnergyPattern);
+        fCrosstalkFile    = (*calibration)["crosstalk_file"].value_or(std::string());
     }
 
     // --- [[module]] ---
@@ -300,14 +303,52 @@ void TCAExperiment::LoadEnergyCalibrations(const std::string& directory, const s
     printf("[INFO] Loaded %zu energy calibrations (%zu connected channels without one)\n", nLoaded, nMissing);
 }
 
-void TCAExperiment::LoadCalibrations(const std::string& gainMatchFileOverride, const std::string& calDirOverride)
+void TCAExperiment::LoadCrosstalkCorrection(const std::string& fileName)
+{
+    printf("[INFO] Loading crosstalk correction from %s\n", fileName.c_str());
+
+    // Legacy index order used by CAXTalkCorr: multi-channel detectors sorted by name
+    std::vector<TCADetector*> legacyOrder;
+    for (const auto& detector : fDetectors)
+        if (detector->GetNChannels() > 1) legacyOrder.push_back(detector.get());
+    std::sort(legacyOrder.begin(), legacyOrder.end(),
+              [](const TCADetector* a, const TCADetector* b) { return std::string(a->GetName()) < b->GetName(); });
+
+    for (auto& [section, matrix] : CACrosstalkCorrection::LoadMatrices(fileName))
+    {
+        TCADetector* detector = GetDetector(section);
+        if (!detector && section.rfind("Detector ", 0) == 0)
+        {
+            const size_t idx = std::stoul(section.substr(9));
+            if (idx < legacyOrder.size()) detector = legacyOrder[idx];
+        }
+        if (!detector)
+        {
+            printf("[WARN] Crosstalk section \"%s\" does not match any detector; ignored\n", section.c_str());
+            continue;
+        }
+        if (matrix.size() != detector->GetNChannels())
+            throw std::runtime_error("[ERROR] Crosstalk matrix \"" + section + "\" is " +
+                                     std::to_string(matrix.size()) + "x" + std::to_string(matrix.size()) +
+                                     " but detector " + detector->GetName() + " has " +
+                                     std::to_string(detector->GetNChannels()) + " channels");
+
+        detector->SetHitCorrection(CACrosstalkCorrection::MakeHitCorrection(matrix));
+        printf("[INFO]   %-12s -> %s\n", section.c_str(), detector->GetName());
+    }
+}
+
+void TCAExperiment::LoadCalibrations(const std::string& gainMatchFileOverride, const std::string& calDirOverride,
+                                     const std::string& crosstalkFileOverride)
 {
     const std::string gainMatchFile = gainMatchFileOverride.empty() ? fGainMatchFile : gainMatchFileOverride;
     const std::string calDir        = calDirOverride.empty() ? fEnergyCalDir : calDirOverride;
     const std::string pattern       = fEnergyCalPattern.empty() ? kDefaultEnergyPattern : fEnergyCalPattern;
+    const std::string crosstalkFile = crosstalkFileOverride.empty() ? fCrosstalkFile : crosstalkFileOverride;
 
     if (!gainMatchFile.empty()) LoadGainMatch(gainMatchFile);
     if (!calDir.empty() || !fDetectorCalFiles.empty()) LoadEnergyCalibrations(calDir, pattern);
+    if (!crosstalkFile.empty()) LoadCrosstalkCorrection(crosstalkFile);
 }
 
 void TCAExperiment::PrintInfo() const

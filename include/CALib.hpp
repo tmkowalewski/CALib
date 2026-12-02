@@ -6,6 +6,7 @@
 #include "CAAddBack.hpp"
 #include "CACalibration.hpp"
 #include "CAConfiguration.hpp"
+#include "CACrosstalkCorrection.hpp"
 #include "CAModuleTypes.hpp"
 #include "CATasks.hpp"
 #include "CAUtilities.hpp"

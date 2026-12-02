@@ -73,9 +73,16 @@ class TCAExperiment : public TNamed
     // by substituting {detector}, {segment} (1-based), {module} and {channel} (0-based).
     void LoadEnergyCalibrations(const std::string& directory, const std::string& pattern);
 
+    // Loads crosstalk matrices (.caxt) and installs them as detector hit corrections. A section named after a
+    // detector ("# C1") is assigned to that detector. Legacy CAXTalkCorr sections ("# Detector N") are assigned
+    // to the N-th multi-channel detector sorted by name (B1, B2, B3, B5, C1, ...), which is the order
+    // CAXTalkCorr writes them in.
+    void LoadCrosstalkCorrection(const std::string& fileName);
+
     // Loads the calibrations listed in the [calibration] table of the configuration file (if any).
     // Command-line style overrides can be given; empty strings mean "use the config file value".
-    void LoadCalibrations(const std::string& gainMatchFileOverride = "", const std::string& calDirOverride = "");
+    void LoadCalibrations(const std::string& gainMatchFileOverride = "", const std::string& calDirOverride = "",
+                          const std::string& crosstalkFileOverride = "");
 
     virtual void PrintInfo() const;
 
@@ -88,6 +95,7 @@ class TCAExperiment : public TNamed
     std::string                                     fGainMatchFile;    // From [calibration] gain_match_file
     std::string                                     fEnergyCalDir;     // From [calibration] energy_dir
     std::string                                     fEnergyCalPattern; // From [calibration] energy_pattern
+    std::string                                     fCrosstalkFile;    // From [calibration] crosstalk_file
     std::map<std::string, std::vector<std::string>> fDetectorCalFiles; // Detector -> explicit calibration files
     std::vector<std::unique_ptr<TCADAQModule>>      fDAQModules;       // Owned DAQ modules
     std::vector<std::unique_ptr<TCADetector>>       fDetectors;        // Owned detectors

@@ -24,6 +24,7 @@ struct Args
     std::string                           outputFile;     // Output ROOT file
     std::string                           calibrationDir; // Overrides [calibration] energy_dir
     std::string                           gainMatchFile;  // Overrides [calibration] gain_match_file
+    std::string                           xtalkFile;      // Overrides [calibration] crosstalk_file
     unsigned int                          threadCount = 1;
     long long                             maxEvents   = 0; // 0 = all
     boost::program_options::variables_map vm;              // Full parse result (incl. user options)
