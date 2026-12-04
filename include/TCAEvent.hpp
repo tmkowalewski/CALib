@@ -2,8 +2,10 @@
 #define TCAEVENT_HPP
 
 // Standard C++ includes
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
@@ -14,11 +16,13 @@
 #include <TH1.h>
 #include <TTreeReader.h>
 #include <TTreeReaderArray.h>
+#include <TTreeReaderValue.h>
 
 // Project includes
 #include "TCAExperiment.hpp"
 #include "TCAHistogram.hpp"
 #include "TCAHit.hpp"
+#include "TCAInputLayout.hpp"
 
 // Forward declarations
 class TCAHistogramManager;
@@ -45,7 +49,8 @@ class TCAVariableHandle
 //
 // A TCAEvent is created once per worker (per TTreeReader) by TCASorter and re-used for every entry,
 // so all containers keep their capacity and no allocation happens in the event loop. It provides:
-//   * raw access to every "<module>.<filter>" branch of the tree (GetRaw...),
+//   * raw access to every (module, filter, channel) of the input (GetRaw...), the same for old mvme trees and
+//     CALib run files (see TCAInputLayout); CALib raw values are dithered with [0,1) noise on read,
 //   * channel hits grouped by detector (GetChannelHits / AddChannelHit),
 //   * reconstructed detector hits (GetDetectorHits / AddDetectorHit),
 //   * per-event user variables (GetVariable),
@@ -59,7 +64,7 @@ class TCAEvent
     TCAEvent()                = delete;
     TCAEvent(const TCAEvent&) = delete;
     TCAEvent(const TCAExperiment* experiment, TTreeReader& reader, TCAHistogramManager* histograms,
-             const std::vector<std::vector<bool>>& availableFilters, size_t nVariables);
+             const TCAInputLayout& layout, size_t nVariables);
 
     // Destructor
     ~TCAEvent();
@@ -71,19 +76,23 @@ class TCAEvent
 
     // --- Raw data access -------------------------------------------------------------------------------
 
-    // True if the branch for (module, filter) exists in the tree being sorted.
-    inline bool HasFilter(size_t moduleID, size_t filterIdx) const
-    {
-        return moduleID < fArrays.size() && filterIdx < fArrays[moduleID].size() && fArrays[moduleID][filterIdx];
-    }
+    // True if (module, filter) can be read from the input being sorted.
+    inline bool HasFilter(size_t moduleID, size_t filterIdx) const { return fLayout->HasFilter(moduleID, filterIdx); }
+
+    // True when sorting CALib run files (sparse raw tree) instead of mvme array trees.
+    inline bool IsCALibRaw() const { return fLayout->IsCALibRaw(); }
 
     // Raw value of `filterIdx` for channel/element `idx` of module `moduleID`. NaN if missing or no data.
     inline double GetRaw(size_t moduleID, size_t filterIdx, size_t idx) const
     {
         if (!HasFilter(moduleID, filterIdx)) return NAN;
+        if (fLayout->IsCALibRaw()) return GetSparseRaw(moduleID, filterIdx, idx);
         auto& array = *fArrays[moduleID][filterIdx];
         return idx < array.GetSize() ? array[idx] : NAN;
     }
+
+    // CALib run files only: event time (module timestamp ticks), NaN for mvme array trees.
+    double GetTimestamp() const;
 
     // Raw value of `filterIdx` for a given channel.
     double GetRaw(const TCAChannel* channel, size_t filterIdx) const;
@@ -96,6 +105,7 @@ class TCAEvent
 
     // Direct access to a branch reader (nullptr if the branch is not available). Slow lookup by name is
     // provided for convenience; prefer resolving the indices once outside of the event loop.
+    // Only for mvme array trees: always nullptr for CALib run files (use GetRaw).
     TTreeReaderArray<double>* GetArray(size_t moduleID, size_t filterIdx) const;
     TTreeReaderArray<double>* GetArray(const std::string& moduleName, const std::string& filterName) const;
 
@@ -155,9 +165,34 @@ class TCAEvent
   private:
     typedef std::unique_ptr<TTreeReaderArray<double>> ArrayPtr;
 
+    // Branch readers of one module in a CALib run file, plus a per-entry channel -> hit index lookup.
+    // Every reader loads its branch only when it is first accessed in an entry.
+    struct SparseModule
+    {
+        static constexpr int kMaxChannels = 64;
+
+        std::unique_ptr<TTreeReaderValue<Char_t>>                  offset;
+        std::unique_ptr<TTreeReaderArray<UChar_t>>                 channel;
+        std::unique_ptr<TTreeReaderArray<UChar_t>>                 flags;
+        std::vector<std::unique_ptr<TTreeReaderArray<UShort_t>>>   values;
+        std::unique_ptr<TTreeReaderArray<UChar_t>>                 trigChannel;
+        std::unique_ptr<TTreeReaderArray<UShort_t>>                trigTime;
+        std::uint64_t                                              generation = 0; // Entry the lookup is valid for
+        std::array<std::int8_t, kMaxChannels>                      hitIndex{};     // Channel -> hit, -1 = no hit
+    };
+
+    double GetSparseRaw(size_t moduleID, size_t filterIdx, size_t idx) const;
+    int    GetHitIndex(size_t moduleID, size_t channel) const;
+    double Dither(size_t moduleID, size_t filterIdx, size_t idx) const;
+
     const TCAExperiment*                    fExperiment = nullptr; // Experiment description (not owned)
     TTreeReader&                            fReader;               // Reader this event is attached to
-    std::vector<std::vector<ArrayPtr>>      fArrays;               // [module][filter] branch readers
+    const TCAInputLayout*                   fLayout = nullptr;     // Input description (owned by TCASorter)
+    std::vector<std::vector<ArrayPtr>>      fArrays;               // mvme trees: [module][filter] branch readers
+    mutable std::vector<SparseModule>       fSparse;               // CALib run files: [module] readers
+    std::unique_ptr<TTreeReaderValue<ULong64_t>> fTimestamp;       // CALib run files: event timestamp
+    std::uint64_t                           fGeneration = 0;       // Incremented for every entry (Reset)
+    Long64_t                                fEntry      = -1;      // Current entry (dither seed)
     std::vector<std::vector<TCAChannelHit>> fChannelHits;          // [detector] channel hits
     std::vector<TCADetectorHit>             fDetectorHits;         // Reconstructed detector hits
     std::vector<std::vector<double>>        fVariables;            // [variable] user values

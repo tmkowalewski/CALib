@@ -1,0 +1,85 @@
+# CALib experiment configuration: 70Ge NRF experiment, clover modules only.
+#
+# Used by examples/CloverCalSort.cpp. Only clover_cross and clover_back are defined, so the sorter only
+# attaches branch readers for those two modules and BuildChannelHits only touches the 32 clover channels.
+#
+# The crosstalk matrices in [calibration] crosstalk_file are applied to the add-back (override with -x / --xtfile).
+#
+# Inputs can be mvme trees, CALib run files (*.CALib.tree.root) or listfiles (*.mvmelst.zip); listfiles are
+# converted to run files in [conversion] tree_dir first.
+#
+# Paths are relative to the directory the sorting program is run from.
+
+[experiment]
+name      = "70Ge_Kowalewski"
+target    = "70Ge"
+tree_name = "clover" # mvme trees only; CALib run files always use their "raw" tree
+
+[conversion]
+tree_dir         = "data/trees" # where *.CALib.tree.root files are written (override with --tree-dir)
+timestamp_window = 2            # ticks; module sub-events closer than this form one trigger
+# keep_empty_events = false     # also store triggers in which no module has data
+
+[calibration]
+gain_match_file = "data/gain_correction/70Ge_default.cags"  # override per run with -g
+energy_dir      = "data/energy_calibration"
+energy_pattern  = "{detector}E{segment}.cal_params.txt"
+crosstalk_file  = "data/crosstalk_correction/70Ge_xtk.caxt"
+
+[[module]]
+name = "clover_cross"
+type = "mdpp16scp"
+
+[[module]]
+name = "clover_back"
+type = "mdpp16scp"
+
+# --- Clovers on clover_cross ---
+[[detector]]
+name     = "C1"
+type     = "clover"
+module   = "clover_cross"
+channels = [0, 1, 2, 3]
+
+[[detector]]
+name     = "C3"
+type     = "clover"
+module   = "clover_cross"
+channels = [4, 5, 6, 7]
+
+[[detector]]
+name     = "C5"
+type     = "clover"
+module   = "clover_cross"
+channels = [8, 9, 10, 11]
+
+[[detector]]
+name     = "C7"
+type     = "clover"
+module   = "clover_cross"
+channels = [12, 13, 14, 15]
+
+# --- Clovers on clover_back ---
+[[detector]]
+name     = "B1"
+type     = "clover"
+module   = "clover_back"
+channels = [0, 1, 2, 3]
+
+[[detector]]
+name     = "B2"
+type     = "clover"
+module   = "clover_back"
+channels = [4, 5, 6, 7]
+
+[[detector]]
+name     = "B3"
+type     = "clover"
+module   = "clover_back"
+channels = [8, 9, 10, 11]
+
+[[detector]]
+name     = "B5"
+type     = "clover"
+module   = "clover_back"
+channels = [12, 13, 14, 15]

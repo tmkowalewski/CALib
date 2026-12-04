@@ -5,7 +5,13 @@
 [experiment]
 name      = "70Ge_Kowalewski"
 target    = "70Ge"
-tree_name = "clover" # optional, the first TTree in the file is used if omitted
+tree_name = "clover" # mvme trees only (optional, the first TTree is used if omitted); CALib run files use "raw"
+
+# Listfiles (*.mvmelst.zip) given as inputs are converted to CALib run files (*.CALib.tree.root) before sorting
+[conversion]
+tree_dir         = "data/trees" # output directory (override with --tree-dir); empty = next to the listfile
+timestamp_window = 2            # ticks; module sub-events closer than this form one trigger
+# keep_empty_events = false     # also store triggers in which no module has data
 
 [calibration]
 #gain_match_file = "data/gain_correction/70Ge_default.cags"  # "# <module>" sections of: channel offset gain

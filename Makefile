@@ -12,11 +12,24 @@ EXM_DIR  := examples
 # External header-only dependencies (override on the command line if installed elsewhere)
 TOMLPP_DIR ?= $(HOME)/TUNL/Toolkits/tomlplusplus/include
 
+# Optional: mesytec-mvlc (from an mvme installation) for converting *.mvmelst.zip listfiles.
+# Built without it if the directory is not found (`make MVLC_DIR=` to disable explicitly).
+MVLC_DIR ?= $(HOME)/TUNL/Toolkits/mvme-1.17.99.12-Linux-x64
+
 # Compiler and flags
 CXX        := g++
 CXXFLAGS   := `root-config --cflags` -I./$(INC_DIR) -I$(TOMLPP_DIR) -fPIC -O2 -Wall -Wextra
 LDFLAGS    := `root-config --libs` -lTreePlayer -lboost_program_options -shared
 DEBUGFLAGS := -g -O0
+
+# mvme bundles its own copies of many headers (and an old libstdc++). -idirafter searches its include directory only
+# after the system/ROOT ones, so none of its bundled headers can shadow them; put the system library directory first
+# in the run path for the same reason.
+ifneq ($(wildcard $(MVLC_DIR)/include/mesytec-mvlc/mesytec-mvlc.h),)
+    MVLC_CXXFLAGS := -DCALIB_WITH_MVLC -idirafter $(MVLC_DIR)/include
+    MVLC_LDFLAGS  := -L$(MVLC_DIR)/lib -lmesytec-mvlc -Wl,-rpath,/usr/lib/x86_64-linux-gnu:$(MVLC_DIR)/lib
+    LDFLAGS       += $(MVLC_LDFLAGS)
+endif
 
 # Target shared library name
 TARGET := $(LIB_DIR)/lib$(PROJECT_NAME).so
@@ -44,6 +57,11 @@ $(TARGET): $(OBJECTS)
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.cpp $(wildcard $(INC_DIR)/*.hpp)
 	@mkdir -p $(OBJ_DIR)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+# The listfile converter is the only source that sees the mesytec-mvlc headers
+$(OBJ_DIR)/CAListfileConverter.o: $(SRC_DIR)/CAListfileConverter.cpp $(wildcard $(INC_DIR)/*.hpp)
+	@mkdir -p $(OBJ_DIR)
+	$(CXX) $(CXXFLAGS) $(MVLC_CXXFLAGS) -c $< -o $@
 
 # Build the example sorting programs against the local (not installed) library
 examples: $(EXAMPLES)

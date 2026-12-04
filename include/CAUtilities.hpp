@@ -25,6 +25,9 @@ struct Args
     std::string                           calibrationDir; // Overrides [calibration] energy_dir
     std::string                           gainMatchFile;  // Overrides [calibration] gain_match_file
     std::string                           xtalkFile;      // Overrides [calibration] crosstalk_file
+    std::string                           treeDir;        // Overrides [conversion] tree_dir
+    bool                                  reconvert   = false; // Convert listfiles even if a run file exists
+    bool                                  convertOnly = false; // Only convert listfiles, do not sort
     unsigned int                          threadCount = 1;
     long long                             maxEvents   = 0; // 0 = all
     boost::program_options::variables_map vm;              // Full parse result (incl. user options)

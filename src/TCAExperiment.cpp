@@ -148,6 +148,14 @@ void TCAExperiment::LoadConfiguration(const std::string& configFileName)
         fCrosstalkFile    = (*calibration)["crosstalk_file"].value_or(std::string());
     }
 
+    // --- [conversion] (listfile -> CALib run file) ---
+    if (auto conversion = config["conversion"].as_table())
+    {
+        fConversionDir   = (*conversion)["tree_dir"].value_or(std::string());
+        fTimestampWindow = static_cast<unsigned int>((*conversion)["timestamp_window"].value_or(int64_t(2)));
+        fKeepEmptyEvents = (*conversion)["keep_empty_events"].value_or(false);
+    }
+
     // --- [[module]] ---
     const toml::array* modules = GetTableArray(config, {"module", "daq_module", "daq_modules"});
     if (!modules || modules->empty())

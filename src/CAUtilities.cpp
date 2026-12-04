@@ -23,13 +23,16 @@ CAUtilities::Args CAUtilities::ParseArguments(int argc, char* argv[], const po::
     desc.add_options()
         ("help,h",       "Display this help message")
         ("config,c",     po::value<std::string>()->required(), "Experiment configuration file (TOML)")
-        ("input,i",      po::value<std::vector<std::string>>()->multitoken(), "Input run file(s) (also positional)")
-        ("output,o",     po::value<std::string>()->required(), "Output ROOT file")
+        ("input,i",      po::value<std::vector<std::string>>()->multitoken(), "Input run file(s) or *.mvmelst.zip listfile(s) (also positional)")
+        ("output,o",     po::value<std::string>(), "Output ROOT file (histograms)")
         ("threads,t",    po::value<int>()->default_value(static_cast<int>(CAConfiguration::kMaxThreads)), "Number of worker threads")
         ("caldir",       po::value<std::string>(), "Energy calibration directory (overrides config file)")
         ("gsfile,g",     po::value<std::string>(), "Gain match (.cags) file (overrides config file)")
         ("xtfile,x",     po::value<std::string>(), "Crosstalk matrix (.caxt) file (overrides config file)")
-        ("max-events,n", po::value<long long>()->default_value(0), "Only sort the first N entries (0 = all)");
+        ("max-events,n", po::value<long long>()->default_value(0), "Only sort the first N entries (0 = all)")
+        ("tree-dir",     po::value<std::string>(), "Directory for run files converted from listfiles (overrides config file)")
+        ("reconvert",    po::bool_switch(), "Convert listfiles again even if their run file already exists")
+        ("convert-only", po::bool_switch(), "Only convert listfiles to run files, do not sort");
     // clang-format on
     if (userOptions) desc.add(*userOptions);
 
@@ -53,6 +56,8 @@ CAUtilities::Args CAUtilities::ParseArguments(int argc, char* argv[], const po::
         po::notify(args.vm);
 
         if (!args.vm.count("input")) throw po::error("at least one input file is required");
+        if (!args.vm.count("output") && !args.vm["convert-only"].as<bool>())
+            throw po::error("-o [ --output ] is required (unless --convert-only)");
         if (args.vm["threads"].as<int>() <= 0) throw po::error("-t [ --threads ] must be a positive integer");
         if (args.vm["max-events"].as<long long>() < 0) throw po::error("-n [ --max-events ] must be >= 0");
     } catch (const po::error& e)
@@ -64,12 +69,15 @@ CAUtilities::Args CAUtilities::ParseArguments(int argc, char* argv[], const po::
 
     args.configFile     = args.vm["config"].as<std::string>();
     args.inputFiles     = args.vm["input"].as<std::vector<std::string>>();
-    args.outputFile     = args.vm["output"].as<std::string>();
+    args.outputFile     = args.vm.count("output") ? args.vm["output"].as<std::string>() : "";
     args.threadCount    = static_cast<unsigned int>(args.vm["threads"].as<int>());
     args.maxEvents      = args.vm["max-events"].as<long long>();
     args.calibrationDir = args.vm.count("caldir") ? args.vm["caldir"].as<std::string>() : "";
     args.gainMatchFile  = args.vm.count("gsfile") ? args.vm["gsfile"].as<std::string>() : "";
     args.xtalkFile      = args.vm.count("xtfile") ? args.vm["xtfile"].as<std::string>() : "";
+    args.treeDir        = args.vm.count("tree-dir") ? args.vm["tree-dir"].as<std::string>() : "";
+    args.reconvert      = args.vm["reconvert"].as<bool>();
+    args.convertOnly    = args.vm["convert-only"].as<bool>();
     return args;
 }
 
@@ -78,7 +86,10 @@ void CAUtilities::PrintConfiguration(const Args& args)
     std::cout << "--------------- Current Configuration ------------------" << std::endl;
     std::cout << "Config file:     " << args.configFile << std::endl;
     for (const auto& file : args.inputFiles) std::cout << "Input file:      " << file << std::endl;
-    std::cout << "Output file:     " << args.outputFile << std::endl;
+    if (!args.outputFile.empty()) std::cout << "Output file:     " << args.outputFile << std::endl;
+    if (!args.treeDir.empty()) std::cout << "Run file dir:    " << args.treeDir << std::endl;
+    if (args.reconvert) std::cout << "Reconvert:       yes" << std::endl;
+    if (args.convertOnly) std::cout << "Convert only:    yes" << std::endl;
     if (!args.calibrationDir.empty()) std::cout << "Calibration dir: " << args.calibrationDir << std::endl;
     if (!args.gainMatchFile.empty()) std::cout << "Gain match file: " << args.gainMatchFile << std::endl;
     if (!args.xtalkFile.empty()) std::cout << "Crosstalk file:  " << args.xtalkFile << std::endl;

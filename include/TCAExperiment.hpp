@@ -35,6 +35,11 @@ class TCAExperiment : public TNamed
     inline const std::string& GetTarget() const { return fTarget; }
     inline const std::string& GetTreeName() const { return fTreeName; } // Empty = auto-detect
 
+    // Listfile conversion settings, from the [conversion] table
+    inline const std::string& GetConversionDirectory() const { return fConversionDir; } // Empty = next to listfile
+    inline unsigned int       GetTimestampWindow() const { return fTimestampWindow; }
+    inline bool               GetKeepEmptyEvents() const { return fKeepEmptyEvents; }
+
     inline size_t        GetNDAQModules() const { return fDAQModules.size(); }
     inline TCADAQModule* GetDAQModule(size_t idx) const { return fDAQModules.at(idx).get(); }
     TCADAQModule*        GetDAQModule(const std::string& name) const; // nullptr if not found
@@ -96,6 +101,9 @@ class TCAExperiment : public TNamed
     std::string                                     fEnergyCalDir;     // From [calibration] energy_dir
     std::string                                     fEnergyCalPattern; // From [calibration] energy_pattern
     std::string                                     fCrosstalkFile;    // From [calibration] crosstalk_file
+    std::string                                     fConversionDir;    // From [conversion] tree_dir
+    unsigned int                                    fTimestampWindow = 2;     // From [conversion] timestamp_window
+    bool                                            fKeepEmptyEvents = false; // From [conversion] keep_empty_events
     std::map<std::string, std::vector<std::string>> fDetectorCalFiles; // Detector -> explicit calibration files
     std::vector<std::unique_ptr<TCADAQModule>>      fDAQModules;       // Owned DAQ modules
     std::vector<std::unique_ptr<TCADetector>>       fDetectors;        // Owned detectors
