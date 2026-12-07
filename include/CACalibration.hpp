@@ -15,15 +15,14 @@
 // Energy calibration and gain-match file readers (ported from CASort's CACalibration / CAGainCorrection).
 namespace CACalibration
 {
-inline constexpr double kMaxCalibrationEnergy = 7282.92; // Spline correction only trusted below this energy (keV)
-
 // --- Energy calibration (*.cal_params.txt: "offset slope" line followed by optional spline knots) -------
 
 TSpline3 LoadSplineCorrParams(const std::string& fileName);
 
 std::vector<double> LoadLinearCalParams(const std::string& fileName);
 
-// Returns E(x) = slope * x + offset (+ spline correction below kMaxCalibrationEnergy).
+// Returns E(x) = L + spline(L), L = slope * x + offset; the spline correction is held at its end-knot values
+// outside the knot range.
 // Returns an empty std::function if the file cannot be opened.
 std::function<double(double)> MakeCalibration(const std::string& fileName);
 

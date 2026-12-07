@@ -55,15 +55,15 @@ class TCASorter
     inline Long64_t             GetNRejected() const { return fNRejected; }
 
     // Setters
-    inline void SetNThreads(unsigned int nThreads) { fNThreads = nThreads; }
-    inline void SetShowProgress(bool show) { fShowProgress = show; }
+    inline void                          SetNThreads(unsigned int nThreads) { fNThreads = nThreads; }
+    inline void                          SetShowProgress(bool show) { fShowProgress = show; }
     // Restrict the sort to entries [first, last) of the (chained) input. last <= 0 means "until the end".
-    inline void SetEntryRange(Long64_t first, Long64_t last) { fEntryRange = {first, last}; }
+    inline void                          SetEntryRange(Long64_t first, Long64_t last) { fEntryRange = {first, last}; }
     // Listfile conversion: output directory (empty = next to the listfile), reconvert existing run files, and
     // stop after converting (Sort() then writes no histograms).
-    inline void SetTreeDirectory(const std::string& dir) { fTreeDirectory = dir; }
-    inline void SetReconvert(bool reconvert) { fReconvert = reconvert; }
-    inline void SetConvertOnly(bool convertOnly) { fConvertOnly = convertOnly; }
+    inline void                          SetTreeDirectory(const std::string& dir) { fTreeDirectory = dir; }
+    inline void                          SetReconvert(bool reconvert) { fReconvert = reconvert; }
+    inline void                          SetConvertOnly(bool convertOnly) { fConvertOnly = convertOnly; }
     inline CAListfileConverter::Options& GetConverterOptions() { return fConverterOptions; }
 
     // Applies the standard command-line arguments: threads, max events, conversion directory and flags.
@@ -72,7 +72,7 @@ class TCASorter
     // Methods
 
     // Adds a task and returns it so stage/condition can be adjusted, e.g.
-    //     sorter.AddTask("FillAddBack", FillAddBack, TCATask::kFill).SetCondition(IsBeamOn);
+    //     sorter.AddTask("FillAddBackSpectra", FillAddBackSpectra, TCATask::kFill).SetCondition(IsBeamOn);
     TCATask& AddTask(const char* name, TCATask::TaskFunction function, TCATask::EStage stage = TCATask::kCompute);
 
     // Declares a per-event user variable (a std::vector<double> cleared every event).
@@ -80,10 +80,7 @@ class TCASorter
 
     // Runs the sort over one or more run files and writes all histograms to `outputFile`.
     void        Sort(const std::vector<std::string>& inputFiles, const std::string& outputFile);
-    inline void Sort(const std::string& inputFile, const std::string& outputFile)
-    {
-        Sort(std::vector<std::string>{inputFile}, outputFile);
-    }
+    inline void Sort(const std::string& inputFile, const std::string& outputFile) { Sort(std::vector<std::string>{inputFile}, outputFile); }
 
     // Converts every listfile in `inputFiles` (if needed) and returns the run files to sort, in the same order.
     std::vector<std::string> PrepareInputs(const std::vector<std::string>& inputFiles);

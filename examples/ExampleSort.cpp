@@ -63,7 +63,7 @@ void FillRawSpectra(TCAEvent* event)
 }
 
 // [kFill] Calibrated energy of every channel hit, indexed by global channel ID.
-void FillChannelEnergies(TCAEvent* event)
+void FillCalibratedSpectra(TCAEvent* event)
 {
     for (size_t d = 0; d < event->GetExperiment()->GetNDetectors(); d++)
         for (const auto& hit : event->GetChannelHits(d)) event->Fill(hChannelEnergy, hit.fEnergy, hit.fChannel->GetChannelID());
@@ -91,7 +91,7 @@ void SelectCloverHits(TCAEvent* event)
 }
 
 // [kFill] Add-back spectra per clover detector and add-back crystal multiplicity.
-void FillAddBack(TCAEvent* event)
+void FillAddBackSpectra(TCAEvent* event)
 {
     const auto& hits = event->GetDetectorHits();
     for (double idx : event->GetVariable(vCloverHits))
@@ -158,8 +158,8 @@ int main(int argc, char* argv[])
     sorter.AddTask("SelectCloverHits", SelectCloverHits, TCATask::kCompute);
 
     sorter.AddTask("FillRawSpectra", FillRawSpectra, TCATask::kFill).SetEnabled(!args.vm["no-raw"].as<bool>());
-    sorter.AddTask("FillChannelEnergies", FillChannelEnergies, TCATask::kFill);
-    sorter.AddTask("FillAddBack", FillAddBack, TCATask::kFill);
+    sorter.AddTask("FillCalibratedSpectra", FillCalibratedSpectra, TCATask::kFill);
+    sorter.AddTask("FillAddBackSpectra", FillAddBackSpectra, TCATask::kFill);
 
     // --- Go ---
     sorter.Sort(args.inputFiles, args.outputFile);

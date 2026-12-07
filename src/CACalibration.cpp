@@ -1,4 +1,5 @@
 // Standard C++ includes
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -88,10 +89,15 @@ std::function<double(double)> CACalibration::MakeCalibration(const std::string& 
 
     if (spline.GetNp() == 0) return [slope, offset](double x) { return slope * x + offset; };
 
-    // Return a function that applies the linear calibration and adds the spline correction below kMaxCalibrationEnergy.
-    return [slope, offset, spline](double x) {
+    // Linear calibration plus the spline correction. Outside the knot range the correction is held at its end value
+    // (the spline is evaluated at the nearest end knot) instead of extrapolating the end cubic, which can diverge.
+    // The "b1e1" end conditions give zero slope at the end knots, so the held correction joins smoothly: no step or
+    // kink that could split a peak at the boundary.
+    const double xMin = spline.GetXmin();
+    const double xMax = spline.GetXmax();
+    return [slope, offset, spline, xMin, xMax](double x) {
         const double linearE = slope * x + offset;
-        return linearE < kMaxCalibrationEnergy ? linearE + spline.Eval(linearE) : linearE;
+        return linearE + spline.Eval(std::clamp(linearE, xMin, xMax));
     };
 }
 

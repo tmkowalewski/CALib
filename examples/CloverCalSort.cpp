@@ -51,7 +51,7 @@ std::vector<int> gSlot, gClover;
 /* #region Tasks ------------------------------------------------------------------------------------------- */
 
 // [kBuild, after BuildChannelHits] Calibrated energy of every crystal: per channel and per clover.
-void FillChannelEnergies(TCAEvent* event)
+void FillCalibratedSpectra(TCAEvent* event)
 {
     for (size_t d = 0; d < gSlot.size(); d++)
     {
@@ -65,7 +65,7 @@ void FillChannelEnergies(TCAEvent* event)
 }
 
 // [kFill] Add-back energy per clover.
-void FillAddBack(TCAEvent* event)
+void FillAddBackSpectra(TCAEvent* event)
 {
     for (const auto& hit : event->GetDetectorHits())
     {
@@ -94,15 +94,13 @@ int main(int argc, char* argv[])
         const auto* channel = detector->GetChannel(0);
         const auto  it      = std::find(kModules.begin(), kModules.end(), channel->GetModule()->GetName());
         if (!detector->IsType("clover") || it == kModules.end())
-            throw std::runtime_error("[ERROR] CloverCalSort expects only clovers on clover_cross/clover_back; got " +
-                                     std::string(detector->GetName()));
+            throw std::runtime_error("[ERROR] CloverCalSort expects only clovers on clover_cross/clover_back; got " + std::string(detector->GetName()));
         gSlot[detector->GetDetectorID()]   = static_cast<int>(it - kModules.begin());
         gClover[detector->GetDetectorID()] = static_cast<int>(channel->GetChannelIndex() / 4);
     }
 
-    const auto& detectors = experiment.GetDetectors();
-    const bool  hasCrosstalk =
-        std::any_of(detectors.begin(), detectors.end(), [](const auto& det) { return det->HasHitCorrection(); });
+    const auto& detectors    = experiment.GetDetectors();
+    const bool  hasCrosstalk = std::any_of(detectors.begin(), detectors.end(), [](const auto& det) { return det->HasHitCorrection(); });
 
     // --- Sorter ---
     TCASorter sorter(&experiment);
@@ -115,23 +113,17 @@ int main(int argc, char* argv[])
         const char* dir = kModules[s].c_str();
         const char* p   = kPrefixes[s].c_str();
         const char* t   = kTitles[s].c_str();
-        hChE[s]         = hm.Add<TH2D>(dir, Form("%s_chE", p), Form("%s Energy;Energy (keV);Channel;Counts/Bin", t),
-                               kEnergyBins, 0.0, kMaxEnergy, kChannels, 0, kChannels);
-        hSum[s] =
-            hm.Add<TH2D>(dir, Form("%s_sum", p), Form("%s Energy (Detector Sum);Energy (keV);Detector;Counts/Bin", t),
-                         kEnergyBins, 0.0, kMaxEnergy, kClovers, 0, kClovers);
-        hAbE[s] = hm.Add<TH2D>(dir, Form("%s_abE", p),
-                               Form("%s Energy (Detector Addback);Energy (keV);Detector;Counts/Bin", t), kEnergyBins,
-                               0.0, kMaxEnergy, kClovers, 0, kClovers);
+        hChE[s]         = hm.Add<TH2D>(dir, Form("%s_chE", p), Form("%s Energy;Energy (keV);Channel;Counts/Bin", t), kEnergyBins, 0.0, kMaxEnergy, kChannels, 0, kChannels);
+        hSum[s]         = hm.Add<TH2D>(dir, Form("%s_sum", p), Form("%s Energy (Detector Sum);Energy (keV);Detector;Counts/Bin", t), kEnergyBins, 0.0, kMaxEnergy, kClovers, 0, kClovers);
+        hAbE[s]         = hm.Add<TH2D>(dir, Form("%s_abE", p), Form("%s Energy (Detector Addback);Energy (keV);Detector;Counts/Bin", t), kEnergyBins, 0.0, kMaxEnergy, kClovers, 0, kClovers);
     }
 
     // --- Tasks ---
     sorter.AddTask("BuildChannelHits", CATasks::BuildChannelHits, TCATask::kBuild);
-    sorter.AddTask("FillChannelEnergies", FillChannelEnergies, TCATask::kBuild); // before any crosstalk correction
-    sorter.AddTask("ApplyCrosstalkCorrection", CATasks::ApplyDetectorCorrections, TCATask::kCorrect)
-        .SetEnabled(hasCrosstalk);
+    sorter.AddTask("FillCalibratedSpectra", FillCalibratedSpectra, TCATask::kBuild); // before any crosstalk correction
+    sorter.AddTask("ApplyCrosstalkCorrection", CATasks::ApplyDetectorCorrections, TCATask::kCorrect).SetEnabled(hasCrosstalk);
     sorter.AddTask("CalcAddbackEnergies", CATasks::CalcAddbackEnergies, TCATask::kCompute);
-    sorter.AddTask("FillAddBack", FillAddBack, TCATask::kFill);
+    sorter.AddTask("FillAddBackSpectra", FillAddBackSpectra, TCATask::kFill);
 
     sorter.Sort(args.inputFiles, args.outputFile);
     return 0;
