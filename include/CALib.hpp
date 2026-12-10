@@ -10,6 +10,7 @@
 #include "CACrosstalkCorrection.hpp"
 #include "CAModuleTypes.hpp"
 #include "CARawFormat.hpp"
+#include "CARunInfo.hpp"
 #include "CATasks.hpp"
 #include "CAUtilities.hpp"
 #include "TCAChannel.hpp"

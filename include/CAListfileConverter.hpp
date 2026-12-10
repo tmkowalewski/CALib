@@ -8,6 +8,7 @@
 // ROOT includes
 
 // Project includes
+#include "CARunInfo.hpp"
 
 // Converts MVLC listfiles (mvme "*.mvmelst.zip" archives) into CALib run files ("*.CALib.tree.root", see
 // CARawFormat.hpp).
@@ -17,6 +18,9 @@
 // into triggers by timestamp (|t_module - t_event| <= timestampWindow ticks), so a module that loses or gains an
 // event does not shift the pairing for the rest of the run. A module without a sub-event in a trigger is marked
 // absent (ts_offset = CARawFormat::kAbsent).
+//
+// The run start, stop and total time (BeginRun / EndRun / Pause / Resume system events) are stored in meta/ (see
+// CARunInfo.hpp).
 //
 // Supported modules: mdpp16_scp, mdpp16_qdc. Other modules in the listfile (e.g. the caen_v830 scaler) are
 // skipped with a message.
@@ -47,6 +51,7 @@ struct Statistics
     std::uint64_t timeReversals  = 0; // Module timestamps that went backwards
     std::uint64_t forcedFlushes  = 0; // Triggers built while a module queue was empty (backlog limit reached)
     double        seconds        = 0;
+    CARunInfo::RunTimes runTimes;      // Run start / stop / pauses from the listfile system events
 };
 
 // True if CALib was built with mesytec-mvlc support.
@@ -65,6 +70,14 @@ std::string GetRunFileName(const std::string& listfile, const std::string& dir);
 Statistics Convert(const std::string& listfile, const std::string& outputFile, const Options& options = Options());
 
 void PrintStatistics(const Statistics& stats);
+
+// Reads the run start, stop and pause times of a listfile without converting it.
+//   fullScan = false: BeginRun from the listfile preamble (read in well under a second) and the stop and pause times
+//                     from the "messages.log" that mvme stores in the archive. The log is written in the DAQ
+//                     computer's local time; its UTC offset is taken from the difference to BeginRun. Falls back to
+//                     a full scan if the archive has no usable messages.log.
+//   fullScan = true:  EndRun / Pause / Resume from the data stream (reads the whole listfile, minutes per GB).
+CARunInfo::RunTimes ReadRunTimes(const std::string& listfile, bool fullScan = false);
 } // namespace CAListfileConverter
 
 #endif // CALISTFILECONVERTER_HPP

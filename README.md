@@ -164,3 +164,34 @@ the flags and timestamps. `GetArray()` returns `nullptr` for CALib run files.
 Run 208 (6.1 GB uncompressed listfile): conversion takes about 2 minutes, the run file is 1.35 GB (mvme tree:
 7.8 GB), and `CloverCalSort` runs in 4 s instead of 37 s. Every clover hit matches the mvme tree
 event by event.
+
+## Run times
+
+**Run files.** The converter records the run's start, stop and pause times from the listfile system events
+(BeginRun, EndRun, Pause/Resume; UnixTimetick as fallback) and stores them in `meta/` as
+`TParameter<Long64_t>`: `run_start`, `run_stop` (Unix seconds, UTC), `run_time` (live wall-clock time =
+stop − start − paused, s), `run_paused`, `run_pauses`, plus the text objects `run_times` (readable summary) and
+`run_time_source`. See [include/CARunInfo.hpp](include/CARunInfo.hpp) (`CARunInfo::ReadRunFile`, `Summary`).
+
+**Backfilling old run files.** `bin/AddRunTimes` adds the times to run files converted before this feature
+existed. It only appends the `meta/run_*` keys and does not touch the `raw` tree (the entry count is checked
+afterwards). By default it reads the BeginRun from the listfile preamble and the stop and pauses from the
+`messages.log` inside the zip (well under a second per run). This was checked against a full scan of the system
+events on 14 runs, and the two agreed. `--full-scan` reads the whole listfile instead.
+
+```bash
+bin/AddRunTimes -l /mnt/Data_B/70Ge_Kowalewski/listfiles data/trees/*.CALib.tree.root  # -n: dry run, -f: redo
+```
+
+**Histogram files.** `TCASorter::Sort` writes a `run_info/` directory into the output file:
+
+| Object | Content |
+|---|---|
+| `runs` (TTree) | One row per run: `run`, `file`, `start`, `stop`, `run_time`, `paused`, `pauses`, `source` (`-1` = unknown, e.g. mvme trees) |
+| `run_start`, `run_stop` | Earliest start, latest stop (only if at least one run has times) |
+| `run_time`, `run_paused`, `run_pauses` | Sums over the runs with times |
+| `n_runs`, `n_runs_with_times` | Counts |
+| `note` | Only for a partial sort (`-n`/entry range); the times are always those of the complete runs |
+
+The TParameters carry hadd merge modes (min for start, max for stop, sum for the others), and hadd appends the rows of `runs`. So
+`hadd total.root h*.root` gives the right combined values. There is no text summary, because hadd cannot merge text.

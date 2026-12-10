@@ -8,6 +8,8 @@
 #include <deque>
 #include <filesystem>
 #include <map>
+#include <regex>
+#include <sstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -35,6 +37,7 @@
 // Project includes
 #include "CAListfileConverter.hpp"
 #include "CARawFormat.hpp"
+#include "CARunInfo.hpp"
 
 namespace fs = std::filesystem;
 
@@ -45,6 +48,14 @@ bool EndsWith(const std::string& str, const std::string& suffix)
     if (str.size() < suffix.size()) return false;
     return std::equal(suffix.rbegin(), suffix.rend(), str.rbegin(),
                       [](char a, char b) { return std::tolower(a) == std::tolower(b); });
+}
+// Run name of a listfile: file name without ".zip", ".mvlclst" and ".mvmelst"
+std::string RunName(const std::string& listfile)
+{
+    std::string stem = fs::path(listfile).filename().string();
+    for (const char* suffix : {".zip", ".mvlclst", ".mvmelst"})
+        if (EndsWith(stem, suffix)) stem.erase(stem.size() - std::string(suffix).size());
+    return stem;
 }
 } // namespace
 
@@ -64,10 +75,8 @@ bool CAListfileConverter::IsListfile(const std::string& path)
 
 std::string CAListfileConverter::GetRunFileName(const std::string& listfile, const std::string& dir)
 {
-    const fs::path path(listfile);
-    std::string    stem = path.filename().string();
-    for (const char* suffix : {".zip", ".mvlclst", ".mvmelst"})
-        if (EndsWith(stem, suffix)) stem.erase(stem.size() - std::string(suffix).size());
+    const fs::path    path(listfile);
+    const std::string stem = RunName(listfile);
 
     const fs::path outDir = dir.empty() ? path.parent_path() : fs::path(dir);
     return (outDir / (stem + CARawFormat::kFileSuffix)).string();
@@ -84,6 +93,10 @@ void CAListfileConverter::PrintStatistics(const Statistics& stats)
         printf("[WARN]   bad blocks %llu, duplicate hits %llu, timestamp reversals %llu, forced flushes %llu\n",
                (unsigned long long)stats.badBlocks, (unsigned long long)stats.duplicateHits,
                (unsigned long long)stats.timeReversals, (unsigned long long)stats.forcedFlushes);
+    if (stats.runTimes.IsValid())
+        printf("[INFO]   run %s\n", CARunInfo::Summary(stats.runTimes).c_str());
+    else
+        printf("[WARN]   no run start/stop time found in the listfile\n");
 }
 
 #ifndef CALIB_WITH_MVLC
@@ -92,6 +105,12 @@ CAListfileConverter::Statistics CAListfileConverter::Convert(const std::string& 
                                                              const Options&)
 {
     throw std::runtime_error("[ERROR] Cannot convert " + listfile +
+                             ": CALib was built without mesytec-mvlc support (rebuild with MVLC_DIR set)");
+}
+
+CARunInfo::RunTimes CAListfileConverter::ReadRunTimes(const std::string& listfile, bool)
+{
+    throw std::runtime_error("[ERROR] Cannot read run times from " + listfile +
                              ": CALib was built without mesytec-mvlc support (rebuild with MVLC_DIR set)");
 }
 
@@ -202,6 +221,62 @@ bool SetValue(SubEvent& sub, int channel, int valueIdx, std::uint16_t value, std
     return true;
 }
 
+// Unix time (s) stored in a BeginRun / EndRun / Pause / Resume / UnixTimetick system event (64 bit, little endian).
+// Returns -1 if the payload does not hold a plausible time.
+Long64_t SystemEventTime(const u32* payload, size_t nWords)
+{
+    if (nWords < 2) return -1;
+    const std::uint64_t t = static_cast<std::uint64_t>(payload[0]) | (static_cast<std::uint64_t>(payload[1]) << 32);
+    return (t > 1000000000ull && t < 10000000000ull) ? static_cast<Long64_t>(t) : -1; // 2001 .. 2286
+}
+
+// Collects the run start, stop and pauses from the system events of a listfile
+class RunTimeCollector
+{
+  public:
+    void Add(std::uint8_t subtype, const u32* payload, size_t nWords)
+    {
+        namespace se     = mesytec::mvlc::system_event::subtype;
+        const Long64_t t = SystemEventTime(payload, nWords);
+        if (t < 0) return;
+        if (subtype == se::BeginRun && fBegin < 0) fBegin = t;
+        if (subtype == se::EndRun) fEnd = t;
+        if (subtype == se::UnixTimetick)
+        {
+            if (fFirstTick < 0) fFirstTick = t;
+            fLastTick = t;
+        }
+        if (subtype == se::Pause && fPauseStart < 0)
+        {
+            fPauseStart = t;
+            fNPauses++;
+        }
+        if (subtype == se::Resume && fPauseStart >= 0)
+        {
+            fPaused += t - fPauseStart;
+            fPauseStart = -1;
+        }
+    }
+
+    CARunInfo::RunTimes Finish(const std::string& run) const
+    {
+        CARunInfo::RunTimes times;
+        times.run     = run;
+        times.start   = fBegin > 0 ? fBegin : fFirstTick;
+        times.stop    = fEnd > 0 ? fEnd : fLastTick;
+        times.paused  = fPaused;
+        times.nPauses = fNPauses;
+        if (fPauseStart >= 0 && times.stop >= fPauseStart) times.paused += times.stop - fPauseStart; // never resumed
+        times.source = "listfile system events";
+        if (fBegin <= 0) times.source += " (no BeginRun: start = first UnixTimetick)";
+        if (fEnd <= 0) times.source += " (no EndRun: stop = last UnixTimetick)";
+        return times;
+    }
+
+  private:
+    Long64_t fBegin = -1, fEnd = -1, fFirstTick = -1, fLastTick = -1, fPauseStart = -1, fPaused = 0, fNPauses = 0;
+};
+
 class Converter
 {
   public:
@@ -221,6 +296,7 @@ class Converter
     void WriteMetadata(TFile* file, const std::string& listfile, const std::string& crateConfig,
                        const std::string& mvmeConfig);
 
+    RunTimeCollector                          fRunTimes;
     const CAListfileConverter::Options&       fOptions;
     CAListfileConverter::Statistics&          fStats;
     std::vector<std::unique_ptr<Module>>      fModules;   // Converted modules
@@ -495,6 +571,7 @@ void Converter::WriteMetadata(TFile* file, const std::string& listfile, const st
     write("duplicate_hits", fStats.duplicateHits);
     write("time_reversals", fStats.timeReversals);
     write("forced_flushes", fStats.forcedFlushes);
+    if (fStats.runTimes.IsValid()) CARunInfo::Write(meta, fStats.runTimes);
 
     TDirectory* modules = meta->mkdir(CARawFormat::kModulesDirectory);
     modules->cd();
@@ -558,7 +635,11 @@ void Converter::Run(const std::string& listfile, const std::string& partFile)
             counted = true;
         }
     };
-    callbacks.systemEvent = [](void*, int, const u32*, u32) {};
+    callbacks.systemEvent = [this](void*, int, const u32* header, u32 size) {
+        if (size >= 1) fRunTimes.Add(mvlc::system_event::extract_subtype(header[0]), header + 1, size - 1);
+    };
+    if (auto begin = reader.preamble.findSystemEvent(mvlc::system_event::subtype::BeginRun))
+        fRunTimes.Add(begin->type, reinterpret_cast<const u32*>(begin->contents.data()), begin->contents.size() / 4);
 
     auto   lastPrint = std::chrono::steady_clock::now();
     size_t lastRead  = 0;
@@ -588,12 +669,194 @@ void Converter::Run(const std::string& listfile, const std::string& partFile)
     zip.closeArchive();
 
     // --- Write ---
+    fStats.runTimes = fRunTimes.Finish(RunName(listfile));
     file->cd();
     fTree->Write();
     WriteMetadata(file.get(), listfile, crateConfigYaml, mvmeConfig);
     file->Close();
 }
 } // namespace
+
+namespace
+{
+// Reads the run times from the system events of the whole data stream (module data is not decoded).
+CARunInfo::RunTimes ScanRunTimes(const std::string& listfile)
+{
+    namespace mvlc = mesytec::mvlc;
+    mvlc::set_global_log_level(spdlog::level::err);
+    mvlc::listfile::ZipReader zip;
+    zip.openArchive(listfile);
+    auto* handle = zip.openEntry(zip.firstListfileEntryName());
+    if (!handle) throw std::runtime_error("[ERROR] Cannot open the listfile entry in " + listfile);
+    auto reader        = mvlc::listfile::make_listfile_reader_helper(handle);
+    auto configSection = reader.preamble.findCrateConfig();
+    if (!configSection) throw std::runtime_error("[ERROR] No MVLC crate configuration in " + listfile);
+    auto parser = mvlc::readout_parser::make_readout_parser(
+        mvlc::crate_config_from_yaml(configSection->contentsToString()).stacks);
+
+    RunTimeCollector collector;
+    if (auto begin = reader.preamble.findSystemEvent(mvlc::system_event::subtype::BeginRun))
+        collector.Add(begin->type, reinterpret_cast<const u32*>(begin->contents.data()), begin->contents.size() / 4);
+
+    mvlc::readout_parser::ReadoutParserCounters  counters;
+    mvlc::readout_parser::ReadoutParserCallbacks callbacks;
+    callbacks.eventData   = [](void*, int, int, const mvlc::readout_parser::ModuleData*, unsigned) {};
+    callbacks.systemEvent = [&](void*, int, const u32* header, u32 size) {
+        if (size >= 1) collector.Add(mvlc::system_event::extract_subtype(header[0]), header + 1, size - 1);
+    };
+    size_t lastRead = 0;
+    while (true)
+    {
+        auto buffer = mvlc::listfile::read_next_buffer(reader);
+        if (reader.totalBytesRead == lastRead) break;
+        lastRead = reader.totalBytesRead;
+        mvlc::readout_parser::parse_readout_buffer(*buffer, parser, callbacks, counters);
+        reader.destBuf().clear();
+    }
+    zip.closeArchive();
+    return collector.Finish(RunName(listfile));
+}
+
+// "YYYY-MM-DD" + "HH:MM:SS" read as if it were UTC (the caller adds the DAQ computer's UTC offset)
+Long64_t AsUTC(const std::string& date, const std::string& time)
+{
+    std::tm tm{};
+    if (sscanf(date.c_str(), "%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday) != 3) return -1;
+    if (sscanf(time.c_str(), "%d:%d:%d", &tm.tm_hour, &tm.tm_min, &tm.tm_sec) != 3) return -1;
+    tm.tm_year -= 1900;
+    tm.tm_mon -= 1;
+    return static_cast<Long64_t>(timegm(&tm));
+}
+
+// Run times from the preamble BeginRun and mvme's messages.log. Returns an invalid RunTimes (and says why in
+// `reason`) if the archive does not have what is needed.
+CARunInfo::RunTimes QuickRunTimes(const std::string& listfile, std::string& reason)
+{
+    namespace mvlc = mesytec::mvlc;
+    mvlc::set_global_log_level(spdlog::level::err);
+    CARunInfo::RunTimes times;
+    times.run = RunName(listfile);
+
+    mvlc::listfile::ZipReader zip;
+    zip.openArchive(listfile);
+
+    // BeginRun is the last section of the preamble, so only the first few hundred kB are read
+    Long64_t begin = -1;
+    {
+        auto* handle = zip.openEntry(zip.firstListfileEntryName());
+        if (!handle) throw std::runtime_error("[ERROR] Cannot open the listfile entry in " + listfile);
+        auto reader = mvlc::listfile::make_listfile_reader_helper(handle);
+        if (auto section = reader.preamble.findSystemEvent(mvlc::system_event::subtype::BeginRun))
+            begin = SystemEventTime(reinterpret_cast<const u32*>(section->contents.data()), section->contents.size() / 4);
+        zip.closeCurrentEntry();
+    }
+    if (begin < 0)
+    {
+        reason = "no BeginRun in the listfile preamble";
+        return times;
+    }
+
+    const auto names = zip.entryNameList();
+    if (std::find(names.begin(), names.end(), "messages.log") == names.end())
+    {
+        reason = "no messages.log in the archive";
+        return times;
+    }
+    std::string log;
+    {
+        auto* handle = zip.openEntry("messages.log");
+        std::vector<mvlc::u8> buffer(1 << 16);
+        while (size_t n = handle->read(buffer.data(), buffer.size())) log.append(reinterpret_cast<char*>(buffer.data()), n);
+        zip.closeCurrentEntry();
+    }
+    zip.closeArchive();
+
+    // mvme writes "HH:MM:SS: DAQ starting on YYYY-MM-DDTHH:MM:SS", "HH:MM:SS: MVLC readout paused" / "resumed",
+    // "HH:MM:SS: DAQ stopped on YYYY-MM-DDTHH:MM:SS" and dated "[YYYY-MM-DD HH:MM:SS.mmm]" readout messages.
+    static const std::regex kStart(R"(DAQ starting on (\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d))");
+    static const std::regex kStop(R"(DAQ stopped on (\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d))");
+    static const std::regex kDated(R"(^\[(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d))");
+    static const std::regex kPause(R"(^(\d\d:\d\d:\d\d): .*readout (paused|resumed)\s*$)");
+
+    Long64_t    start = -1, stop = -1, last = -1, pauseStart = -1;
+    std::string date;
+    std::vector<std::pair<Long64_t, bool>> pauses; // (local time as UTC, true = pause)
+    std::istringstream stream(log);
+    std::string        line;
+    std::smatch        m;
+    while (std::getline(stream, line))
+    {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (std::regex_search(line, m, kStart) && start < 0)
+        {
+            date  = m[1];
+            start = last = AsUTC(m[1], m[2]);
+        } else if (std::regex_search(line, m, kStop))
+        {
+            date = m[1];
+            stop = last = AsUTC(m[1], m[2]);
+        } else if (std::regex_search(line, m, kDated))
+        {
+            date = m[1];
+            last = AsUTC(m[1], m[2]);
+        } else if (std::regex_search(line, m, kPause) && !date.empty())
+        {
+            Long64_t t = AsUTC(date, m[1]);
+            if (last > 0 && t < last - 43200) t += 86400; // Past midnight since the last dated line
+            last = t;
+            pauses.emplace_back(t, m[2] == "paused");
+        }
+    }
+    if (start < 0 || stop < 0)
+    {
+        reason = "messages.log has no \"DAQ starting on\" / \"DAQ stopped on\" line";
+        return times;
+    }
+
+    // UTC offset of the DAQ computer: BeginRun is written a few seconds after "DAQ starting on"
+    const Long64_t offset = 900 * std::llround((begin - start) / 900.0); // Offsets are multiples of 15 min
+    if (std::llabs(begin - (start + offset)) > 300)
+    {
+        reason = "messages.log start time does not match BeginRun";
+        return times;
+    }
+
+    times.start = begin;
+    times.stop  = stop + offset;
+    for (const auto& [t, isPause] : pauses)
+    {
+        if (isPause && pauseStart < 0)
+        {
+            pauseStart = t + offset;
+            times.nPauses++;
+        } else if (!isPause && pauseStart >= 0)
+        {
+            times.paused += t + offset - pauseStart;
+            pauseStart = -1;
+        }
+    }
+    if (pauseStart >= 0) times.paused += times.stop - pauseStart;
+
+    char tz[32];
+    snprintf(tz, sizeof(tz), "%+03lld:%02lld", (long long)(-offset / 3600), (long long)(std::llabs(offset) % 3600 / 60));
+    times.source = std::string("listfile BeginRun + messages.log (stop, pauses; DAQ clock UTC") + tz + ")";
+    if (!times.IsValid()) reason = "inconsistent times in messages.log";
+    return times;
+}
+} // namespace
+
+CARunInfo::RunTimes CAListfileConverter::ReadRunTimes(const std::string& listfile, bool fullScan)
+{
+    if (!fs::exists(listfile)) throw std::runtime_error("[ERROR] Listfile not found: " + listfile);
+    if (!fullScan)
+    {
+        std::string reason;
+        auto        times = QuickRunTimes(listfile, reason);
+        if (times.IsValid()) return times;
+        printf("[WARN] %s: %s; reading the whole listfile instead\n", listfile.c_str(), reason.c_str());
+    }
+    return ScanRunTimes(listfile);
+}
 
 CAListfileConverter::Statistics CAListfileConverter::Convert(const std::string& listfile,
                                                              const std::string& outputFile, const Options& options)

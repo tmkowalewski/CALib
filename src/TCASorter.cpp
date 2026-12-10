@@ -21,6 +21,7 @@
 // Project includes
 #include "CAConfiguration.hpp"
 #include "CARawFormat.hpp"
+#include "CARunInfo.hpp"
 #include "CAUtilities.hpp"
 #include "TCASorter.hpp"
 
@@ -340,6 +341,24 @@ void TCASorter::Sort(const std::vector<std::string>& inputFiles, const std::stri
     std::unique_ptr<TFile> outFile(TFile::Open(outputFile.c_str(), "RECREATE"));
     if (!outFile || outFile->IsZombie()) throw std::runtime_error("[ERROR] Cannot create output file " + outputFile);
     fHistogramManager.WriteAll(outFile.get());
+
+    // Run start / stop / total time of every sorted run (from the run files' meta/ directory)
+    std::vector<CARunInfo::RunTimes> runTimes;
+    for (const auto& runFile : runFiles)
+    {
+        CARunInfo::RunTimes times;
+        CARunInfo::ReadRunFile(runFile, times); // Leaves times invalid if the file has none (e.g. an mvme tree)
+        runTimes.push_back(times);
+    }
+    std::string note;
+    if (first > 0 || last < nEntries)
+        note = "Only entries [" + std::to_string(first) + ", " + std::to_string(last) + ") of " +
+               std::to_string(nEntries) + " were sorted; the run times are those of the complete runs";
+    CARunInfo::WriteSummary(outFile.get(), runTimes, note);
+    printf("[INFO] Run times:\n");
+    CARunInfo::Print(runTimes);
+    if (!note.empty()) printf("[WARN] %s\n", note.c_str());
+
     outFile->Close();
     printf("[INFO] Saved %zu histograms to %s\n", fHistogramManager.GetNHistograms(), outputFile.c_str());
 }
