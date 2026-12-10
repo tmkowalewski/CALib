@@ -23,12 +23,17 @@ LDFLAGS    := `root-config --libs` -lTreePlayer -lboost_program_options -shared
 DEBUGFLAGS := -g -O0
 
 # mvme bundles its own copies of many headers (and an old libstdc++). -idirafter searches its include directory only
-# after the system/ROOT ones, so none of its bundled headers can shadow them; put the system library directory first
+# after the system/ROOT ones, so none of its bundled headers can shadow them; put the system library directories first
 # in the run path for the same reason.
+# Exception: mesytec-mvlc must see mvme's own spdlog (with its bundled fmt), not a system spdlog/fmt of another
+# version -- mixing the two fails to compile, and libmesytec-mvlc was built against the bundled one. MVLC_SHIM is a
+# directory linking only mesytec-mvlc/ and spdlog/ from mvme, searched before the system directories.
+MVLC_SHIM := $(OBJ_DIR)/mvlc-include
 ifneq ($(wildcard $(MVLC_DIR)/include/mesytec-mvlc/mesytec-mvlc.h),)
-    MVLC_CXXFLAGS := -DCALIB_WITH_MVLC -idirafter $(MVLC_DIR)/include
-    MVLC_LDFLAGS  := -L$(MVLC_DIR)/lib -lmesytec-mvlc -Wl,-rpath,/usr/lib/x86_64-linux-gnu:$(MVLC_DIR)/lib
+    MVLC_CXXFLAGS := -DCALIB_WITH_MVLC -I$(MVLC_SHIM) -idirafter $(MVLC_DIR)/include
+    MVLC_LDFLAGS  := -L$(MVLC_DIR)/lib -lmesytec-mvlc -Wl,-rpath,/usr/lib:/usr/lib64:/usr/lib/x86_64-linux-gnu:$(MVLC_DIR)/lib
     LDFLAGS       += $(MVLC_LDFLAGS)
+    MVLC_DEPS     := $(MVLC_SHIM)/.stamp
 endif
 
 # Target shared library name
@@ -59,9 +64,15 @@ $(OBJ_DIR)/%.o: $(SRC_DIR)/%.cpp $(wildcard $(INC_DIR)/*.hpp)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 # The listfile converter is the only source that sees the mesytec-mvlc headers
-$(OBJ_DIR)/CAListfileConverter.o: $(SRC_DIR)/CAListfileConverter.cpp $(wildcard $(INC_DIR)/*.hpp)
+$(OBJ_DIR)/CAListfileConverter.o: $(SRC_DIR)/CAListfileConverter.cpp $(wildcard $(INC_DIR)/*.hpp) $(MVLC_DEPS)
 	@mkdir -p $(OBJ_DIR)
 	$(CXX) $(CXXFLAGS) $(MVLC_CXXFLAGS) -c $< -o $@
+
+$(MVLC_SHIM)/.stamp:
+	@mkdir -p $(MVLC_SHIM)
+	ln -sfn $(abspath $(MVLC_DIR))/include/mesytec-mvlc $(MVLC_SHIM)/mesytec-mvlc
+	ln -sfn $(abspath $(MVLC_DIR))/include/spdlog $(MVLC_SHIM)/spdlog
+	@touch $@
 
 # Build the example sorting programs against the local (not installed) library
 examples: $(EXAMPLES)

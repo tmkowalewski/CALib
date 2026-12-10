@@ -3,6 +3,7 @@
 
 # Compiled Object files
 bin/
+obj/
 *.slo
 *.lo
 *.o
